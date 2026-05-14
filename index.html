@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Missile Commander</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  canvas {
+    display: block;
+    cursor: crosshair;
+    background: #000;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  #ui {
+    position: fixed;
+    top: 4px; left: 4px; right: 4px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 16px;
+    font-family: 'Courier New', monospace;
+    font-size: 14px;
+    color: #0f0;
+    pointer-events: none;
+    z-index: 10;
+    text-shadow: 0 0 8px rgba(0,255,0,.5);
+    border: 2px solid #0f0;
+    box-shadow: inset 0 0 12px rgba(0,255,0,.15), 0 0 12px rgba(0,255,0,.15);
+    background: rgba(0,10,0,.6);
+    image-rendering: pixelated;
+  }
+  #ui > div { display: flex; gap: 24px; }
+  .label { opacity: .5; }
+  .value { font-weight: bold; }
+  #ammo-display span { margin: 0 6px; }
+  .ammo-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin: 0 1px; }
+  .ammo-dot.full { background: #0f0; box-shadow: 0 0 4px #0f0; }
+  .ammo-dot.empty { background: #333; }
+  #message {
+    position: fixed;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    font-family: 'Courier New', monospace;
+    color: #fff;
+    text-align: center;
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0;
+    transition: opacity .5s;
+  }
+  #message.show { opacity: 1; }
+  #message h1 { font-size: 48px; letter-spacing: 6px; margin-bottom: 10px; }
+  #message h1.game-over { color: #f44; text-shadow: 0 0 30px rgba(255,0,0,.6); }
+  #message p { font-size: 18px; color: #aaa; }
+  #message .sub { font-size: 14px; color: #666; margin-top: 20px; }
+  #message .blink { animation: blink 1s infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.2} }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div>
+    <span><span class="label">PUNTOS</span> <span class="value" id="score">0</span></span>
+    <span><span class="label">OLA</span> <span class="value" id="wave">1</span></span>
+  </div>
+  <div id="ammo-display"></div>
+</div>
+<div id="message"></div>
+<canvas id="game"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const ui_score = document.getElementById('score');
+const ui_wave = document.getElementById('wave');
+const ui_ammo = document.getElementById('ammo-display');
+const ui_msg = document.getElementById('message');
+
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', () => { resize(); initGame(); });
+
+// ─── Utilities ──────────────────────────────────────────
+const lerp = (a, b, t) => a + (b - a) * t;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const rng = (min, max) => Math.random() * (max - min) + min;
+const rngInt = (min, max) => Math.floor(rng(min, max + 1));
+
+// ─── Pixel Art ──────────────────────────────────────────
+function drawSprite(ctx, s, colors, px, ox, oy) {
+  for (let r = 0; r < s.length; r++)
+    for (let c = 0; c < s[r].length; c++) {
+      const ch = s[r][c];
+      if (ch === ' ') continue;
+      ctx.fillStyle = colors[ch];
+      ctx.fillRect(ox + c * px, oy + r * px, px, px);
+    }
+}
+
+const PX = 2;
+
+const TANK = [
+  '                ',
+  '    GGGGGG     ',
+  '    GGGGGG     ',
+  '   BBBBBBBB    ',
+  '   BB    BB    ',
+  '   BB    BB    ',
+  '   BBBBBBBB    ',
+  '  BBBBBBBBBB   ',
+  '  BB DDDD BB   ',
+  '  BBBBBBBBBB   ',
+  ' TTTTTTTTTTTT  ',
+  ' TT        TT  ',
+  ' TT        TT  ',
+  ' TTTTTTTTTTTT  ',
+];
+const TANK_C = { G: '#666', B: '#4a7a3a', D: '#2a5a1a', T: '#5a5a3a' };
+
+// ─── Game State ─────────────────────────────────────────
+const GROUND_Y = () => H - 80;
+const CITY_W = 32, CITY_H = 44;
+const BATTERY_RADIUS = 14;
+const MAX_AMMO_PER_BATTERY = 15;
+const EXPLOSION_MAX_RADIUS = 70;
+
+let G = {};
+
+function initGame() {
+  G = {
+    cities: [],
+    batteries: [],
+    enemyMissiles: [],
+    playerMissiles: [],
+    explosions: [],
+    particles: [],
+    stars: [],
+    clickMarker: null,
+    score: 0,
+    wave: 0,
+    waveActive: false,
+    enemiesLaunched: 0,
+    enemiesInWave: 0,
+    waveTimer: 0,
+    state: 'menu', // menu | playing | gameover
+    keys: {},
+  };
+  // Stars
+  for (let i = 0; i < 120; i++) {
+    G.stars.push({ x: Math.random() * W, y: Math.random() * GROUND_Y(), r: Math.random() * 1.5 + .3, b: Math.random() * .5 + .5 });
+  }
+  // Cities
+  const spacing = W / 7;
+  for (let i = 0; i < 6; i++) {
+    G.cities.push({
+      x: spacing * (i + 1),
+      y: GROUND_Y(),
+      alive: true,
+      w: CITY_W,
+      h: CITY_H,
+    });
+  }
+  // Batteries
+  const bx = [spacing * 1.5, spacing * 3.5, spacing * 5.5];
+  bx.forEach((x, i) => {
+    G.batteries.push({
+      x, y: GROUND_Y() + 6,
+      ammo: MAX_AMMO_PER_BATTERY,
+      label: String.fromCharCode(65 + i),
+    });
+  });
+  updateUI();
+}
+
+function getLaunchBattery() {
+  const avail = G.batteries.filter(b => b.ammo > 0);
+  if (avail.length === 0) return null;
+  // Find nearest to click or random
+  return avail[Math.floor(Math.random() * avail.length)];
+}
+
+function getNearestBattery(tx) {
+  const avail = G.batteries.filter(b => b.ammo > 0);
+  if (avail.length === 0) return null;
+  return avail.reduce((a, b) => Math.abs(a.x - tx) < Math.abs(b.x - tx) ? a : b);
+}
+
+// ─── Enemy Missile ──────────────────────────────────────
+function launchEnemy() {
+  if (G.state !== 'playing') return;
+  G.enemiesLaunched++;
+  const targets = G.cities.filter(c => c.alive);
+  if (targets.length === 0) return;
+  const target = targets[rngInt(0, targets.length - 1)];
+  const startX = rng(W * .05, W * .95);
+  const speed = rng(0.5 + G.wave * 0.06, 0.8 + G.wave * 0.08);
+  G.enemyMissiles.push({
+    startX, startY: -10,
+    targetX: target.x + rng(-12, 12),
+    targetY: target.y + target.h * .4,
+    x: startX, y: -10,
+    progress: 0,
+    speed: speed / 100,
+    arcHeight: -rng(80, 180),
+    trail: [],
+    alive: true,
+    targetCity: target,
+  });
+}
+
+// ─── Player Missile ─────────────────────────────────────
+function launchPlayer(tx, ty) {
+  const bat = getNearestBattery(tx);
+  if (!bat) return;
+  bat.ammo--;
+  const speed = 4.5;
+  G.playerMissiles.push({
+    startX: bat.x, startY: bat.y,
+    targetX: tx, targetY: ty,
+    x: bat.x, y: bat.y,
+    progress: 0,
+    speed: speed / 100,
+    arcHeight: 0,
+    trail: [],
+    alive: true,
+  });
+  updateUI();
+}
+
+// ─── Explosion ──────────────────────────────────────────
+function createExplosion(x, y, radius, isPlayer) {
+  const maxR = radius || (isPlayer ? EXPLOSION_MAX_RADIUS : 50);
+  G.explosions.push({
+    x, y,
+    radius: 0,
+    maxRadius: maxR,
+    life: 1,
+    isPlayer,
+  });
+  // Particles
+  const count = isPlayer ? 20 : 8;
+  for (let i = 0; i < count; i++) {
+    const angle = rng(0, Math.PI * 2);
+    const spd = rng(1, 4);
+    G.particles.push({
+      x, y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd - 1,
+      life: rng(.4, .8),
+      maxLife: .8,
+      size: rng(1, 3),
+      color: isPlayer ? `hsl(${rngInt(20, 50)}, 100%, ${rngInt(50, 80)}%)` : `hsl(${rngInt(0, 20)}, 100%, ${rngInt(40, 70)}%)`,
+    });
+  }
+}
+
+// ─── Wave System ────────────────────────────────────────
+function startWave() {
+  G.wave++;
+  const count = 4 + G.wave * 2 + Math.floor(G.wave * .5);
+  G.enemiesInWave = count;
+  G.enemiesLaunched = 0;
+  G.waveActive = true;
+  G.waveTimer = 0;
+  updateUI();
+  // Show wave message
+  showMessage(`OLA ${G.wave}`, 1.5);
+}
+
+function showMessage(text, duration) {
+  ui_msg.innerHTML = text.replace(/\n/g, '<br>');
+  ui_msg.classList.add('show');
+  setTimeout(() => ui_msg.classList.remove('show'), (duration || 2) * 1000);
+}
+
+// ─── UI Update ──────────────────────────────────────────
+function updateUI() {
+  ui_score.textContent = G.score;
+  ui_wave.textContent = G.wave;
+  let html = '';
+  G.batteries.forEach((b, i) => {
+    const pct = b.ammo / MAX_AMMO_PER_BATTERY;
+    const color = pct > .5 ? '#0f0' : pct > .25 ? '#ff0' : '#f44';
+    html += `<span style="color:${color}">${b.label}: ${b.ammo}</span>`;
+  });
+  ui_ammo.innerHTML = html;
+}
+
+// ─── Update ─────────────────────────────────────────────
+function update(dt) {
+  if (G.state !== 'playing') return;
+
+  // Click marker fade
+  if (G.clickMarker) {
+    G.clickMarker.t += dt;
+    if (G.clickMarker.t > 0.8) G.clickMarker = null;
+  }
+
+  // Wave management
+  if (!G.waveActive) {
+    G.waveTimer += dt;
+    if (G.waveTimer > 2) startWave();
+    return;
+  }
+
+  // Launch enemies over time
+  if (G.enemiesLaunched < G.enemiesInWave) {
+    G.waveTimer += dt;
+    const interval = Math.max(.4, 2.5 - G.wave * 0.15);
+    while (G.waveTimer >= interval) {
+      G.waveTimer -= interval;
+      launchEnemy();
+    }
+  }
+
+  // Check if wave is complete
+  if (G.enemiesLaunched >= G.enemiesInWave && G.enemyMissiles.every(m => !m.alive) && G.enemyMissiles.length > 0) {
+    const allDead = G.enemyMissiles.every(m => !m.alive);
+    if (allDead && G.enemyMissiles.length >= G.enemiesLaunched) {
+      G.waveActive = false;
+      G.waveTimer = 0;
+      // Check game over
+      if (G.cities.every(c => !c.alive)) {
+        gameOver();
+        return;
+      }
+    }
+  }
+
+  // Update enemy missiles
+  G.enemyMissiles.forEach(m => {
+    if (!m.alive) return;
+    m.progress += m.speed * dt * 60;
+    if (m.progress >= 1) {
+      m.alive = false;
+      if (m.targetCity && m.targetCity.alive) {
+        m.targetCity.alive = false;
+        createExplosion(m.targetX, m.targetY, 40, false);
+        if (G.cities.every(c => !c.alive)) gameOver();
+      } else {
+        createExplosion(m.targetX, m.targetY, 30, false);
+      }
+      return;
+    }
+    const t = m.progress;
+    m.x = lerp(m.startX, m.targetX, t);
+    m.y = lerp(m.startY, m.targetY, t) + m.arcHeight * Math.sin(Math.PI * t);
+    m.trail.push({ x: m.x, y: m.y });
+    if (m.trail.length > 8) m.trail.shift();
+  });
+
+  // Update player missiles
+  G.playerMissiles.forEach(m => {
+    if (!m.alive) return;
+    m.progress += m.speed * dt * 60;
+    if (m.progress >= 1) {
+      m.alive = false;
+      createExplosion(m.targetX, m.targetY, EXPLOSION_MAX_RADIUS, true);
+      return;
+    }
+    const t = m.progress;
+    m.x = lerp(m.startX, m.targetX, t);
+    m.y = lerp(m.startY, m.targetY, t) + m.arcHeight * Math.sin(Math.PI * t);
+    m.trail.push({ x: m.x, y: m.y });
+    if (m.trail.length > 12) m.trail.shift();
+  });
+
+  // Update explosions
+  G.explosions.forEach(e => {
+    e.life -= dt * .6;
+    e.radius = e.maxRadius * (1 - Math.pow(1 - Math.min(1, (1 - e.life) / .3), 2));
+  });
+  G.explosions = G.explosions.filter(e => e.life > 0);
+
+  // Update particles
+  G.particles.forEach(p => {
+    p.x += p.vx * dt * 60;
+    p.y += p.vy * dt * 60;
+    p.vy += .08 * dt * 60;
+    p.life -= dt;
+  });
+  G.particles = G.particles.filter(p => p.life > 0);
+
+  // Collision: explosions vs enemy missiles
+  G.explosions.filter(e => e.isPlayer).forEach(exp => {
+    G.enemyMissiles.forEach(m => {
+      if (!m.alive) return;
+      const d = dist(exp, m);
+      if (d < exp.radius) {
+        m.alive = false;
+        createExplosion(m.x, m.y, 25, false);
+        G.score += Math.ceil(10 + G.wave * 2);
+        updateUI();
+      }
+    });
+  });
+
+  // Remove dead missiles
+  G.enemyMissiles = G.enemyMissiles.filter(m => m.alive || m.trail.length > 0);
+  G.playerMissiles = G.playerMissiles.filter(m => m.alive || m.trail.length > 0);
+  // Clean up trails from dead missiles
+  G.enemyMissiles.forEach(m => { if (!m.alive) m.trail = []; });
+  G.playerMissiles.forEach(m => { if (!m.alive) m.trail = []; });
+}
+
+function gameOver() {
+  G.state = 'gameover';
+  ui_msg.innerHTML = `
+    <h1 class="game-over">GAME OVER</h1>
+    <p>PUNTOS: ${G.score} &mdash; OLA: ${G.wave}</p>
+    <p class="sub blink">CLICK PARA REINICIAR</p>
+  `;
+  ui_msg.classList.add('show');
+}
+
+// ─── Render ─────────────────────────────────────────────
+function render() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Sky gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y());
+  grad.addColorStop(0, '#0a0a1a');
+  grad.addColorStop(.5, '#0d0d24');
+  grad.addColorStop(1, '#1a1a2e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, GROUND_Y());
+
+  // Stars
+  G.stars.forEach(s => {
+    ctx.globalAlpha = s.b * (.6 + .4 * Math.sin(Date.now() * .001 + s.x));
+    ctx.fillStyle = '#fff';
+    const sz = Math.max(1, Math.round(s.r));
+    ctx.fillRect(s.x - sz, s.y, sz * 2 + 1, 1);
+    ctx.fillRect(s.x, s.y - sz, 1, sz * 2 + 1);
+  });
+  ctx.globalAlpha = 1;
+
+  // Ground
+  ctx.fillStyle = '#1a2a1a';
+  ctx.fillRect(0, GROUND_Y(), W, H - GROUND_Y());
+  // Ground line
+  ctx.strokeStyle = '#2a4a2a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, GROUND_Y());
+  ctx.lineTo(W, GROUND_Y());
+  ctx.stroke();
+
+  // Cities
+  G.cities.forEach(c => {
+    if (!c.alive) {
+      // Rubble
+      ctx.fillStyle = 'rgba(80,60,40,.6)';
+      ctx.fillRect(c.x - c.w * .6, c.y + c.h * .5 - 4, c.w * 1.2, 10);
+      ctx.fillRect(c.x - c.w * .4, c.y + c.h * .5 + 4, c.w * .5, 6);
+      ctx.fillRect(c.x + c.w * .1, c.y + c.h * .5 + 2, c.w * .4, 8);
+      return;
+    }
+    const g = ctx.createLinearGradient(c.x - c.w/2, c.y, c.x + c.w/2, c.y + c.h);
+    g.addColorStop(0, '#4a6a8a');
+    g.addColorStop(.5, '#6a8aaa');
+    g.addColorStop(1, '#3a5a7a');
+    ctx.fillStyle = g;
+    ctx.fillRect(c.x - c.w/2, c.y, c.w, c.h);
+    // Roofline
+    ctx.fillStyle = '#5a7a9a';
+    ctx.fillRect(c.x - c.w/2 - 2, c.y - 4, c.w + 4, 6);
+    // Windows
+    ctx.fillStyle = 'rgba(255,200,100,.6)';
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 2; col++) {
+        const wx = c.x - c.w/4 + col * c.w * .45;
+        const wy = c.y + 8 + row * 12;
+        ctx.fillRect(wx - 3, wy, 5, 7);
+      }
+    }
+  });
+
+  // Batteries (pixel-art tanks)
+  G.batteries.forEach(b => {
+    const ox = b.x - 16;
+    const oy = GROUND_Y() - 26;
+    drawSprite(ctx, TANK, TANK_C, PX, ox, oy);
+    // Ammo indicator
+    if (b.ammo > 0) {
+      ctx.fillStyle = '#0f0';
+      ctx.fillRect(b.x - 2, oy + 3, 4, 4);
+    }
+  });
+
+  // Enemy missile trails
+  G.enemyMissiles.forEach(m => {
+    for (let i = 0; i < m.trail.length; i++) {
+      const t = i / m.trail.length;
+      ctx.globalAlpha = t * .7;
+      ctx.fillStyle = '#f44';
+      const sz = Math.max(1, Math.round(1.5 * t + .5));
+      ctx.fillRect(m.trail[i].x - sz, m.trail[i].y - sz, sz * 2, sz * 2);
+    }
+    ctx.globalAlpha = 1;
+    if (m.alive) {
+      ctx.fillStyle = '#ff4444';
+      ctx.shadowColor = '#ff0000';
+      ctx.shadowBlur = 12;
+      ctx.fillRect(m.x - 3, m.y - 3, 6, 6);
+      ctx.shadowBlur = 0;
+    }
+  });
+
+  // Player missile trails
+  G.playerMissiles.forEach(m => {
+    for (let i = 0; i < m.trail.length; i++) {
+      const t = i / m.trail.length;
+      ctx.globalAlpha = t * .8;
+      ctx.fillStyle = '#4af';
+      const sz = Math.max(1, Math.round(2 * t + .5));
+      ctx.fillRect(m.trail[i].x - sz, m.trail[i].y - sz, sz * 2, sz * 2);
+    }
+    ctx.globalAlpha = 1;
+    if (m.alive) {
+      ctx.fillStyle = '#66bbff';
+      ctx.shadowColor = '#44aaff';
+      ctx.shadowBlur = 15;
+      ctx.fillRect(m.x - 4, m.y - 4, 8, 8);
+      ctx.shadowBlur = 0;
+    }
+  });
+
+  // Explosions
+  G.explosions.forEach(e => {
+    const alpha = Math.min(1, e.life * 2);
+    const r = Math.round(e.radius);
+    // Outer glow
+    ctx.globalAlpha = alpha * .3;
+    ctx.fillStyle = e.isPlayer ? '#ff8800' : '#ff4400';
+    const o = Math.round(r * .3);
+    ctx.fillRect(e.x - r - o, e.y - r - o, (r + o) * 2, (r + o) * 2);
+    // Main ring
+    ctx.globalAlpha = alpha * .7;
+    ctx.strokeStyle = e.isPlayer ? '#ffaa44' : '#ff6622';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(e.x - r, e.y - r, r * 2, r * 2);
+    // Inner diamond
+    ctx.globalAlpha = alpha * .9;
+    ctx.fillStyle = e.isPlayer ? '#ffcc66' : '#ff8844';
+    const dR = Math.max(4, Math.round(r * .4));
+    for (let row = -dR; row <= dR; row++) {
+      const halfW = Math.round((dR - Math.abs(row)) * .7);
+      ctx.fillRect(e.x - halfW, e.y + row, halfW * 2 + 1, 1);
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // Particles
+  G.particles.forEach(p => {
+    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+    ctx.fillStyle = p.color;
+    const sz = Math.max(1, Math.round(p.size * (p.life / p.maxLife)));
+    ctx.fillRect(p.x - sz, p.y - sz, sz * 2, sz * 2);
+  });
+  ctx.globalAlpha = 1;
+
+  // Click marker crosshair
+  if (G.clickMarker) {
+    const { x, y } = G.clickMarker;
+    const fade = Math.max(0, 1 - G.clickMarker.t / 0.8);
+    ctx.globalAlpha = fade * .8;
+    ctx.strokeStyle = '#4af';
+    ctx.lineWidth = 1;
+    const s = 10;
+    ctx.strokeRect(x - s, y - s, s * 2, s * 2);
+    ctx.fillStyle = '#4af';
+    ctx.fillRect(x - 1, y - s - 2, 3, 3);
+    ctx.fillRect(x - 1, y + s - 1, 3, 3);
+    ctx.fillRect(x - s - 2, y - 1, 3, 3);
+    ctx.fillRect(x + s - 1, y - 1, 3, 3);
+    ctx.fillRect(x - 5, y - 1, 11, 3);
+    ctx.globalAlpha = 1;
+  }
+
+  // Menu / Game over screen overlay
+  if (G.state === 'menu') {
+    ctx.fillStyle = 'rgba(0,0,0,.7)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#0f0';
+    ctx.font = 'bold 48px "Courier New", monospace';
+    ctx.shadowColor = '#0f0';
+    ctx.shadowBlur = 20;
+    ctx.fillText('MISSILE COMMANDER', W/2, H/2 - 60);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#aaa';
+    ctx.font = '18px "Courier New", monospace';
+    ctx.fillText('DEFIENDE TUS CIUDADES DE LOS MISILES ENEMIGOS', W/2, H/2 + 10);
+    ctx.fillStyle = '#0f0';
+    ctx.font = '16px "Courier New", monospace';
+    ctx.fillText('CLICK PARA COMENZAR', W/2, H/2 + 70);
+    ctx.fillStyle = '#666';
+    ctx.font = '13px "Courier New", monospace';
+    ctx.fillText('HAZ CLICK EN EL CIELO PARA LANZAR INTERCEPTORES', W/2, H/2 + 110);
+  }
+}
+
+// ─── Input ──────────────────────────────────────────────
+canvas.addEventListener('click', (e) => {
+  if (G.state === 'menu') {
+    G.state = 'playing';
+    ui_msg.classList.remove('show');
+    showMessage('PREPARATE...', 1.5);
+    setTimeout(() => { if (G.state === 'playing') startWave(); }, 2000);
+    return;
+  }
+  if (G.state === 'gameover') {
+    initGame();
+    G.state = 'menu';
+    ui_msg.classList.remove('show');
+    return;
+  }
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  if (my > GROUND_Y() - 30) return;
+  G.clickMarker = { x: mx, y: my, t: 0 };
+  launchPlayer(mx, my);
+});
+
+// Keyboard
+window.addEventListener('keydown', (e) => {
+  G.keys[e.key] = true;
+  if (e.key === 'r' || e.key === 'R') {
+    if (G.state === 'gameover') {
+      initGame();
+      G.state = 'menu';
+      ui_msg.classList.remove('show');
+    }
+  }
+});
+
+// ─── Game Loop ──────────────────────────────────────────
+let lastTime = 0;
+function loop(time) {
+  const dt = Math.min((time - lastTime) / 1000, .05);
+  lastTime = time;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ─── Start ──────────────────────────────────────────────
+initGame();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

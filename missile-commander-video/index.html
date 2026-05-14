@@ -1,0 +1,264 @@
+﻿<!doctype html>
+<html lang="es" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0a0a1a; font-family: 'Courier New', monospace; }
+      .clip { position: absolute; }
+      .star { position: absolute; border-radius: 50%; background: #fff; }
+      #ground { position: absolute; bottom: 0; width: 1920px; height: 120px; background: linear-gradient(180deg, #1a2a1a, #0d1a0d); }
+      #ground-line { position: absolute; bottom: 120px; width: 1920px; height: 2px; background: #2a4a2a; }
+      #title-bg { position: absolute; width: 1920px; height: 1080px; background: radial-gradient(ellipse at center, rgba(0,20,40,.8), rgba(0,0,0,.95)); }
+      #title-main { position: absolute; top: 380px; width: 1920px; text-align: center; font-size: 72px; font-weight: bold; color: #0f0; letter-spacing: 8px; text-shadow: 0 0 40px rgba(0,255,0,.5), 0 0 80px rgba(0,255,0,.2); }
+      #title-sub { position: absolute; top: 480px; width: 1920px; text-align: center; font-size: 20px; color: #8a8; letter-spacing: 4px; }
+      #title-defend { position: absolute; top: 540px; width: 1920px; text-align: center; font-size: 15px; color: #667; }
+      #title-click { position: absolute; top: 600px; width: 1920px; text-align: center; font-size: 17px; color: #0f0; }
+      #hud { position: absolute; top: 30px; width: 1920px; display: flex; justify-content: space-between; padding: 0 40px; font-size: 15px; color: #0f0; pointer-events: none; text-shadow: 0 0 6px rgba(0,255,0,.3); }
+      #hud-left, #hud-right { display: flex; gap: 30px; }
+      .hud-label { opacity: .4; }
+      .hud-ammo { color: #0f0; }
+      .city { position: absolute; bottom: 120px; }
+      .city-body { width: 34px; height: 46px; background: linear-gradient(180deg, #4a6a8a, #3a5a7a); border-top: 3px solid #5a7a9a; }
+      .city-window { position: absolute; width: 5px; height: 7px; background: rgba(255,200,100,.7); border-radius: 1px; }
+      .city-dead .city-body { background: linear-gradient(180deg, #4a3a2a, #3a2a1a); }
+      .battery { position: absolute; bottom: 112px; }
+      .battery-arc { width: 28px; height: 16px; border: 2px solid #777; border-top: none; border-radius: 0 0 14px 14px; background: #333; }
+      .battery-dot { position: absolute; bottom: 3px; left: 11px; width: 6px; height: 6px; border-radius: 50%; background: #0f0; box-shadow: 0 0 6px #0f0; }
+      .missile-dot { position: absolute; border-radius: 50%; }
+      .enemy-missile { background: #f44; box-shadow: 0 0 8px #f00; }
+      .player-missile { background: #4af; box-shadow: 0 0 8px #4af; }
+      .explosion-core { position: absolute; border-radius: 50%; background: radial-gradient(circle, #ffcc66, #ff8800, transparent); }
+      .explosion-ring { position: absolute; border-radius: 50%; border: 2px solid #ffaa44; }
+      .explosion-glow { position: absolute; border-radius: 50%; background: radial-gradient(circle, rgba(255,136,0,.3), transparent); }
+      #final-badge { position: absolute; top: 860px; width: 1920px; text-align: center; font-size: 13px; color: #555; letter-spacing: 2px; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="10" data-width="1920" data-height="1080">
+
+      <!-- BEAT 1: TITLE (0-3s) -->
+      <div id="title-bg" class="clip" data-start="0" data-duration="3" data-track-index="1"></div>
+      <div id="title-main" class="clip" data-start="0" data-duration="3" data-track-index="2">MISSILE COMMANDER</div>
+      <div id="title-sub" class="clip" data-start="0.5" data-duration="2.5" data-track-index="3">INSPIRADO EN EL CLASICO DE ATARI (1980)</div>
+      <div id="title-defend" class="clip" data-start="1" data-duration="2" data-track-index="4">DEFIENDE TUS CIUDADES — DESTRUYE LOS MISILES ENEMIGOS</div>
+      <div id="title-click" class="clip" data-start="2" data-duration="1" data-track-index="5">CLICK PARA COMENZAR</div>
+
+      <!-- BEAT 2: GAMEPLAY (3-7s) -->
+      <div id="ground" class="clip" data-start="3" data-duration="7" data-track-index="6"></div>
+      <div id="ground-line" class="clip" data-start="3" data-duration="7" data-track-index="7"></div>
+
+      <div id="hud" class="clip" data-start="3" data-duration="7" data-track-index="8">
+        <div id="hud-left">
+          <span><span class="hud-label">PUNTOS</span> <span id="score-val">0</span></span>
+          <span><span class="hud-label">OLA</span> <span id="wave-val">3</span></span>
+        </div>
+        <div id="hud-right">
+          <span id="ammo-a" class="hud-ammo">A: 12</span>
+          <span id="ammo-b" class="hud-ammo">B: 8</span>
+          <span id="ammo-c" class="hud-ammo">C: 15</span>
+        </div>
+      </div>
+
+      <!-- Cities -->
+      <div id="city1" class="clip city" data-start="3" data-duration="7" data-track-index="9" style="left:274px">
+        <div class="city-body"></div>
+        <div class="city-window" style="top:8px;left:6px"></div>
+        <div class="city-window" style="top:8px;left:22px"></div>
+        <div class="city-window" style="top:20px;left:6px"></div>
+        <div class="city-window" style="top:20px;left:22px"></div>
+        <div class="city-window" style="top:32px;left:6px"></div>
+        <div class="city-window" style="top:32px;left:22px"></div>
+      </div>
+      <div id="city2" class="clip city" data-start="3" data-duration="7" data-track-index="10" style="left:548px">
+        <div class="city-body"></div>
+        <div class="city-window" style="top:8px;left:6px"></div>
+        <div class="city-window" style="top:8px;left:22px"></div>
+        <div class="city-window" style="top:20px;left:6px"></div>
+        <div class="city-window" style="top:20px;left:22px"></div>
+      </div>
+      <div id="city3" class="clip city" data-start="3" data-duration="7" data-track-index="11" style="left:822px">
+        <div class="city-body"></div>
+        <div class="city-window" style="top:8px;left:6px"></div>
+        <div class="city-window" style="top:8px;left:22px"></div>
+        <div class="city-window" style="top:20px;left:6px"></div>
+        <div class="city-window" style="top:20px;left:22px"></div>
+      </div>
+      <div id="city4" class="clip city" data-start="3" data-duration="1.5" data-track-index="12" style="left:1097px">
+        <div class="city-body"></div>
+        <div class="city-window" style="top:8px;left:6px"></div>
+        <div class="city-window" style="top:8px;left:22px"></div>
+        <div class="city-window" style="top:20px;left:6px"></div>
+        <div class="city-window" style="top:20px;left:22px"></div>
+      </div>
+      <div id="city4-dead" class="clip city city-dead" data-start="4.5" data-duration="5.5" data-track-index="13" style="left:1097px; opacity:0">
+        <div class="city-body"></div>
+      </div>
+      <div id="city5" class="clip city" data-start="3" data-duration="7" data-track-index="14" style="left:1371px">
+        <div class="city-body"></div>
+        <div class="city-window" style="top:8px;left:6px"></div>
+        <div class="city-window" style="top:8px;left:22px"></div>
+        <div class="city-window" style="top:20px;left:6px"></div>
+        <div class="city-window" style="top:20px;left:22px"></div>
+        <div class="city-window" style="top:32px;left:6px"></div>
+        <div class="city-window" style="top:32px;left:22px"></div>
+      </div>
+      <div id="city6" class="clip city" data-start="3" data-duration="7" data-track-index="15" style="left:1645px">
+        <div class="city-body"></div>
+        <div class="city-window" style="top:8px;left:6px"></div>
+        <div class="city-window" style="top:8px;left:22px"></div>
+      </div>
+
+      <!-- Batteries -->
+      <div id="bat-a" class="clip battery" data-start="3" data-duration="7" data-track-index="16" style="left:411px">
+        <div class="battery-arc"></div>
+        <div class="battery-dot"></div>
+      </div>
+      <div id="bat-b" class="clip battery" data-start="3" data-duration="7" data-track-index="17" style="left:960px">
+        <div class="battery-arc"></div>
+        <div class="battery-dot"></div>
+      </div>
+      <div id="bat-c" class="clip battery" data-start="3" data-duration="7" data-track-index="18" style="left:1508px">
+        <div class="battery-arc"></div>
+        <div class="battery-dot"></div>
+      </div>
+
+      <!-- Enemy missiles -->
+      <div id="em1" class="clip missile-dot enemy-missile" data-start="3" data-duration="7" data-track-index="19" style="width:5px;height:5px"></div>
+      <div id="em2" class="clip missile-dot enemy-missile" data-start="3.5" data-duration="6.5" data-track-index="20" style="width:5px;height:5px"></div>
+      <div id="em3" class="clip missile-dot enemy-missile" data-start="4" data-duration="6" data-track-index="21" style="width:5px;height:5px"></div>
+      <div id="em4" class="clip missile-dot enemy-missile" data-start="4.5" data-duration="5.5" data-track-index="22" style="width:5px;height:5px"></div>
+      <div id="em5" class="clip missile-dot enemy-missile" data-start="5" data-duration="5" data-track-index="23" style="width:5px;height:5px"></div>
+
+      <!-- Player missiles -->
+      <div id="pm1" class="clip missile-dot player-missile" data-start="3.2" data-duration="6.8" data-track-index="24" style="width:6px;height:6px"></div>
+      <div id="pm2" class="clip missile-dot player-missile" data-start="4.2" data-duration="5.8" data-track-index="25" style="width:6px;height:6px"></div>
+      <div id="pm3" class="clip missile-dot player-missile" data-start="5.2" data-duration="4.8" data-track-index="26" style="width:6px;height:6px"></div>
+
+      <!-- Explosion 1: city hit (centered on city4) -->
+      <div id="exp1" class="clip" data-start="4.5" data-duration="2" data-track-index="27" style="left:1097px;top:880px">
+        <div class="explosion-glow" id="exp1-glow" style="width:160px;height:160px;margin:-80px 0 0 -80px"></div>
+        <div class="explosion-ring" id="exp1-ring" style="width:100px;height:100px;margin:-50px 0 0 -50px"></div>
+        <div class="explosion-core" id="exp1-core" style="width:30px;height:30px;margin:-15px 0 0 -15px"></div>
+      </div>
+
+      <!-- Explosion 2: interceptor detonation -->
+      <div id="exp2" class="clip" data-start="5.5" data-duration="2" data-track-index="28" style="left:650px;top:350px">
+        <div class="explosion-glow" id="exp2-glow" style="width:200px;height:200px;margin:-100px 0 0 -100px"></div>
+        <div class="explosion-ring" id="exp2-ring" style="width:130px;height:130px;margin:-65px 0 0 -65px"></div>
+        <div class="explosion-core" id="exp2-core" style="width:40px;height:40px;margin:-20px 0 0 -20px"></div>
+      </div>
+
+      <!-- Score popup -->
+      <div id="score-popup" class="clip" data-start="5.5" data-duration="1.5" data-track-index="29" style="left:960px;top:300px;font-size:24px;color:#ff0;font-family:'Courier New',monospace;text-shadow:0 0 10px rgba(255,255,0,.5);">+250</div>
+
+      <!-- BEAT 3: FINAL (7-10s) -->
+      <div id="final-badge" class="clip" data-start="7" data-duration="3" data-track-index="30">MISSILE COMMANDER — JUEGA AHORA</div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      var tl = gsap.timeline({ paused: true });
+
+      // Stars (deterministic positions)
+      var stars = [
+        [120,80],[340,50],[560,120],[780,40],[1000,90],[1220,60],[1440,110],[1660,30],[1880,70],
+        [200,160],[500,140],[800,180],[1100,130],[1400,170],[1700,150],[300,240],[700,220],
+        [1200,260],[1600,200],[100,320],[450,300],[850,340],[1350,280],[1750,310],[600,380],
+        [1050,360],[1500,400],[250,420],[750,440],[1300,410],[1650,430],[400,480],[950,470],
+        [1400,490],[550,530],[1100,510],[1550,540],[180,600],[680,580],[1250,560],[90,640],
+        [520,620],[1020,650],[1480,600],[1780,630],[350,680],[820,660],[1350,690],
+      ];
+      var root = document.getElementById('root');
+      for (var i = 0; i < stars.length; i++) {
+        var p = stars[i];
+        var star = document.createElement('div');
+        star.className = 'clip star';
+        var r = 0.5 + (i % 3) * 0.5;
+        star.style.cssText = 'left:' + p[0] + 'px;top:' + p[1] + 'px;width:' + r + 'px;height:' + r + 'px;opacity:' + (0.3 + (i % 5) * 0.15);
+        star.setAttribute('data-start', '0');
+        star.setAttribute('data-duration', '10');
+        var idx = 31 + i;
+        star.setAttribute('data-track-index', idx.toString());
+        root.appendChild(star);
+      }
+
+      // BEAT 1: Title (0-3s)
+      tl.from('#title-main', { opacity: 0, scale: 0.6, duration: 0.8, ease: 'back.out(1.7)' }, 0.2);
+      tl.from('#title-sub', { opacity: 0, y: 20, duration: 0.6, ease: 'power2.out' }, 1.0);
+      tl.from('#title-defend', { opacity: 0, duration: 0.5, ease: 'power2.out' }, 1.5);
+      tl.to('#title-click', { opacity: 0.3, duration: 0.3, repeat: 0, yoyo: true, ease: 'sine.inOut' }, 2.0);
+      tl.to(['#title-bg', '#title-main', '#title-sub', '#title-defend', '#title-click'], { opacity: 0, duration: 0.5 }, 2.8);
+
+      // BEAT 2: Gameplay (3-7s)
+      tl.from('#ground', { opacity: 0, y: 40, duration: 0.4, ease: 'power2.out' }, 3.0);
+      tl.from('#ground-line', { opacity: 0, duration: 0.3 }, 3.1);
+      tl.from('#hud', { opacity: 0, y: -20, duration: 0.4, ease: 'power2.out' }, 3.0);
+      tl.from('.city', { opacity: 0, scale: 0.5, duration: 0.3, ease: 'back.out(2)' }, 3.0);
+      tl.from('.battery', { opacity: 0, y: 20, duration: 0.3, ease: 'power2.out' }, 3.2);
+
+      // Enemy missile animations (straight-line trajectories)
+      tl.set('#em1', { x: 200, y: -20 }, 3.0);
+      tl.to('#em1', { x: 822, y: 880, duration: 2.5, ease: 'none' }, 3.0);
+
+      tl.set('#em2', { x: 1700, y: -20 }, 3.5);
+      tl.to('#em2', { x: 1645, y: 880, duration: 2.5, ease: 'none' }, 3.5);
+
+      tl.set('#em3', { x: 1000, y: -20 }, 4.0);
+      tl.to('#em3', { x: 1371, y: 880, duration: 2.5, ease: 'none' }, 4.0);
+
+      tl.set('#em4', { x: 600, y: -20 }, 4.5);
+      tl.to('#em4', { x: 548, y: 880, duration: 2.5, ease: 'none' }, 4.5);
+
+      tl.set('#em5', { x: 1300, y: -20 }, 5.0);
+      tl.to('#em5', { x: 1097, y: 880, duration: 2.5, ease: 'none' }, 5.0);
+
+      // Player missiles (straight up from batteries toward intercept points)
+      tl.set('#pm1', { x: 960, y: 990 }, 3.2);
+      tl.to('#pm1', { x: 650, y: 350, duration: 1.5, ease: 'none' }, 3.2);
+
+      tl.set('#pm2', { x: 411, y: 990 }, 4.2);
+      tl.to('#pm2', { x: 500, y: 400, duration: 1.5, ease: 'none' }, 4.2);
+
+      tl.set('#pm3', { x: 1508, y: 990 }, 5.2);
+      tl.to('#pm3', { x: 1200, y: 350, duration: 1.5, ease: 'none' }, 5.2);
+
+      // City 4 gets destroyed
+      tl.to('#city4', { opacity: 0, scale: 0, duration: 0.3, ease: 'power2.in' }, 4.5);
+      tl.set('#city4-dead', { opacity: 0.4 }, 4.5);
+
+      // Explosion 1: city hit
+      tl.fromTo('#exp1-ring', { scale: 0, opacity: 1 }, { scale: 2.5, opacity: 0, duration: 1.5, ease: 'power2.out' }, 4.5);
+      tl.fromTo('#exp1-core', { scale: 0, opacity: 1 }, { scale: 1.5, opacity: 0, duration: 0.8, ease: 'power2.out' }, 4.5);
+      tl.fromTo('#exp1-glow', { scale: 0, opacity: 0.5 }, { scale: 2, opacity: 0, duration: 1.2, ease: 'power2.out' }, 4.5);
+
+      // Explosion 2: interceptor detonation
+      tl.fromTo('#exp2-ring', { scale: 0, opacity: 1 }, { scale: 3, opacity: 0, duration: 1.8, ease: 'power2.out' }, 5.5);
+      tl.fromTo('#exp2-core', { scale: 0, opacity: 1 }, { scale: 2, opacity: 0, duration: 1.0, ease: 'power2.out' }, 5.5);
+      tl.fromTo('#exp2-glow', { scale: 0, opacity: 0.6 }, { scale: 2.5, opacity: 0, duration: 1.5, ease: 'power2.out' }, 5.5);
+      tl.set('#exp2-glow', { opacity: 0 }, 7.0);
+
+      // Score popup
+      tl.set('#score-popup', { xPercent: -50, opacity: 0 }, 5.5);
+      tl.to('#score-popup', { opacity: 1, y: -40, duration: 0.4, ease: 'power2.out' }, 5.5);
+      tl.to('#score-popup', { opacity: 0, duration: 0.5, ease: 'power2.in' }, 6.5);
+      tl.set('#score-popup', { opacity: 0 }, 7.0);
+
+      // Score counter (0 to 1250)
+      var scoreEl = document.getElementById('score-val');
+      var scoreObj = { val: 0 };
+      tl.to(scoreObj, {
+        val: 1250, duration: 3, ease: 'power2.out',
+        onUpdate: function() { scoreEl.textContent = Math.floor(scoreObj.val); }
+      }, 3.2);
+
+      // BEAT 3: Final (7-10s)
+      tl.from('#final-badge', { opacity: 0, y: 30, duration: 0.6, ease: 'power2.out' }, 7.0);
+      tl.to('#final-badge', { opacity: 0.3, duration: 0.5, repeat: 1, yoyo: true, ease: 'sine.inOut' }, 8.5);
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>
